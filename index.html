@@ -194,7 +194,7 @@
       border: 1px solid rgba(245, 158, 11, 0.35);
       border-radius: 12px;
       padding: 10px 14px;
-      display: flex;
+      display: none;
       justify-content: space-between;
       align-items: center;
       font-size: 0.8rem;
@@ -533,7 +533,7 @@
 
   <div class="days-bar" id="daysBar"></div>
 
-  <div class="perm-banner" id="permBanner" style="display:none;">
+  <div class="perm-banner" id="permBanner">
     <span>Notification & Alarm permission allow koro!</span>
     <button type="button" id="btnAllowPerm">Allow</button>
   </div>
@@ -726,7 +726,7 @@
     </div>
   </div>
 
-  <!-- Settings Note Modal (Daily Notes with Created + Edited DateTime) -->
+  <!-- Settings Note Modal -->
   <div class="modal-backdrop" id="settingsNoteModal">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -760,7 +760,7 @@
 (function() {
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const FULL_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  const STORAGE_KEY = "dailyRoutineAppData_v4";
+  const STORAGE_KEY = "dailyRoutineAppData_v5";
 
   const DEFAULT_TASKS = [
     { id: "t1", time: "09:00", title: "Ghum theke uthbo", desc: "Sokal 9 tai ghum theke otha", water: 0, alarm: true, nag: true },
@@ -895,27 +895,35 @@
         description: "Scheduled routine alarm alerts",
         importance: 5,
         visibility: 1,
-        vibration: true
+        vibration: true,
+        sound: "default"
       });
       await capLN.createChannel({
         id: "routine_missed_channel",
         name: "Missed Task Alerts",
         description: "WhatsApp-style alerts when a task is missed or pending update",
-        importance: 4,
+        importance: 5,
         visibility: 1,
-        vibration: true
+        vibration: true,
+        sound: "default"
       });
     } catch (e) {}
   }
 
-  function checkPermissionsUI() {
+  async function checkPermissionsUI() {
     const banner = document.getElementById("permBanner");
     if (!banner) return;
-    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-      banner.style.display = "none";
-    } else {
-      banner.style.display = "flex";
+
+    let granted = typeof Notification !== "undefined" && Notification.permission === "granted";
+    const capLN = getCapLocalNotifications();
+    if (capLN && typeof capLN.checkPermissions === "function") {
+      try {
+        const res = await capLN.checkPermissions();
+        if (res && res.display === "granted") granted = true;
+      } catch (e) {}
     }
+
+    banner.style.display = granted ? "none" : "flex";
   }
 
   async function requestAllPermissions() {
@@ -932,28 +940,30 @@
         await Notification.requestPermission();
       } catch (e) {}
     }
-    checkPermissionsUI();
+    await checkPermissionsUI();
     playNotificationSound();
   }
 
-  async function sendAlertNotification(title, body, isAlarm) {
+  async function sendAlertNotification(title, body, isAlarm, delayMs) {
     const capLN = getCapLocalNotifications();
     if (capLN && typeof capLN.schedule === "function") {
       try {
         capNotifIdCounter += 1;
+        const fireAt = new Date(Date.now() + (delayMs || 250));
         await capLN.schedule({
           notifications: [{
             id: capNotifIdCounter,
             title: title,
             body: body,
             channelId: isAlarm ? "routine_alarm_channel" : "routine_missed_channel",
-            schedule: { at: new Date(Date.now() + 200) }
+            schedule: { at: fireAt, allowWhileIdle: true },
+            sound: "default"
           }]
         });
       } catch (e) {}
     }
 
-    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+    if (!delayMs && typeof Notification !== "undefined" && Notification.permission === "granted") {
       try {
         const n = new Notification(title, {
           body: body,
@@ -973,7 +983,7 @@
     ensureAudioContext().then(function(ctx) {
       if (!ctx) return;
       const now = ctx.currentTime;
-      const vol = Math.min(1, Math.max(0.2, gainScale || 0.9));
+      const vol = Math.min(1, Math.max(0.2, gainScale || 0.95));
 
       function tone(freq, startOffset, dur, waveType) {
         const osc = ctx.createOscillator();
@@ -1005,7 +1015,6 @@
         tone(1174.66, 0, 0.14, "square");
         tone(1174.66, 0.2, 0.14, "square");
       } else {
-        // classic_alarm
         tone(880, 0, 0.25, "triangle");
         tone(1174.66, 0.26, 0.35, "triangle");
       }
@@ -1030,7 +1039,7 @@
 
   function playNotificationSound() {
     const soundKey = (state.settings && state.settings.notifSound) || "ping_double";
-    playTonePattern(soundKey, 0.75);
+    playTonePattern(soundKey, 0.85);
   }
 
   function renderDaysBar() {
@@ -1364,7 +1373,6 @@
     });
   }
 
-  // Settings Daily Notes with Created + Edited DateTime
   function openSettingsNoteModal() {
     resetNoteForm();
     renderDailyNotes();
@@ -1483,6 +1491,18 @@
       const isDone = Boolean(todayLogs[task.id] && todayLogs[task.id].done);
       const alarmKey = todayKey + "_" + task.id + "_" + curHHMM;
 
+      if (task.alarm && !isDone) {
+        const parts = (task.time || "00:00").split(":");
+        const target = new Date();
+        target.setHours(parseInt(parts[0], 10), parseInt(parts[1] || "0", 10), 0, 0);
+        const diffMs = target.getTime() - Date.now();
+        const preKey = "pre_" + todayKey + "_" + task.id + "_" + task.time;
+        if (diffMs > 0 && diffMs <= 90000 && !triggeredAlarmsToday.has(preKey)) {
+          triggeredAlarmsToday.add(preKey);
+          sendAlertNotification("Daily Routine Alarm", format12Hour(task.time) + " - " + task.title, true, diffMs);
+        }
+      }
+
       if (task.alarm && !isDone && task.time === curHHMM && curSec <= 2 && !triggeredAlarmsToday.has(alarmKey)) {
         triggeredAlarmsToday.add(alarmKey);
         triggerAlarmRing(task);
@@ -1500,7 +1520,8 @@
             sendAlertNotification(
               "Missed Task Alert • Daily Routine",
               format12Hour(task.time) + ' a "' + task.title + '" kajta miss/pending ache! Update dao.',
-              false
+              false,
+              0
             );
           }
         }
@@ -1522,7 +1543,7 @@
     document.getElementById("ringingSub").textContent = format12Hour(task.time) + " • Update dao kajta korecho ki na";
     document.getElementById("alarmOverlay").classList.add("ringing");
 
-    sendAlertNotification("Daily Routine Alarm", format12Hour(task.time) + " - " + task.title, true);
+    sendAlertNotification("Daily Routine Alarm", format12Hour(task.time) + " - " + task.title, true, 0);
     playAlarmSound();
     try {
       if (navigator.vibrate) navigator.vibrate([500, 300, 500, 300, 500]);
@@ -1534,6 +1555,7 @@
     document.getElementById("alarmOverlay").classList.remove("ringing");
     const task = activeRingingTask;
     if (task) {
+      sendAlertNotification("Snoozed Alarm • Daily Routine", task.title + " (5 min pore)", true, 5 * 60 * 1000);
       setTimeout(function() { triggerAlarmRing(task); }, 5 * 60 * 1000);
     }
   }
@@ -1656,6 +1678,7 @@
     document.getElementById("nagIntervalSelect").value = String(state.settings.nagInterval || 5);
 
     checkPermissionsUI();
+    setupNativeChannels();
     renderDaysBar();
     renderAll();
     bindEvents();
