@@ -1,0 +1,93 @@
+name: Build Daily Routine APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Capacitor & Generate Android Project
+        run: |
+          npm install --no-audit --no-fund
+          rm -rf www android capacitor.config.json
+          mkdir -p www
+          cp index.html www/index.html
+
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          REPO=$(echo "${{ github.event.repository.name }}")
+          LIVE_URL="https://${OWNER}.github.io/${REPO}/"
+
+          cat <<EOF > capacitor.config.json
+          {
+            "appId": "com.sagar.dailyroutine",
+            "appName": "Daily Routine",
+            "webDir": "www",
+            "server": {
+              "url": "${LIVE_URL}",
+              "cleartext": true
+            }
+          }
+          EOF
+
+          npx cap add android
+          npx cap sync android
+
+      - name: Patch AndroidManifest.xml & MainActivity
+        run: |
+          python3 -c '
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r") as f:
+              content = f.read()
+
+          perms = (
+              "    <uses-permission android:name=\"android.permission.INTERNET\" />\n"
+              "    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />\n"
+              "    <uses-permission android:name=\"android.permission.SCHEDULE_EXACT_ALARM\" />\n"
+              "    <uses-permission android:name=\"android.permission.USE_EXACT_ALARM\" />\n"
+              "    <uses-permission android:name=\"android.permission.WAKE_LOCK\" />\n"
+              "    <uses-permission android:name=\"android.permission.VIBRATE\" />\n"
+              "    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE\" />\n"
+          )
+          if "POST_NOTIFICATIONS" not in content:
+              content = content.replace("<application", perms + "    <application")
+
+          if "android:usesCleartextTraffic" not in content:
+              content = content.replace("<application", "<application android:usesCleartextTraffic=\"true\"")
+
+          with open(manifest_path, "w") as f:
+              f.write(content)
+          '
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Daily-Routine-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          
