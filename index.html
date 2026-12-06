@@ -489,6 +489,33 @@
       border-color: var(--accent);
       background: var(--accent-glow);
     }
+
+    .note-card {
+      background: var(--bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 12px;
+      margin-top: 10px;
+    }
+    .note-text {
+      font-size: 0.9rem;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .note-meta {
+      margin-top: 8px;
+      font-size: 0.73rem;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .note-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
   </style>
 </head>
 <body>
@@ -548,6 +575,7 @@
 
   <button type="button" class="fab" id="btnAddTask">+ Notun Kaj</button>
 
+  <!-- Task Check-in Modal -->
   <div class="modal-backdrop" id="checkModal">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -574,6 +602,7 @@
     </div>
   </div>
 
+  <!-- Add / Edit Task Modal -->
   <div class="modal-backdrop" id="taskModal">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -608,7 +637,7 @@
           </select>
         </div>
         <div class="form-group">
-          <label>Bar Bar Notification?</label>
+          <label>Miss Hole Repeat Alert?</label>
           <select id="taskNagEnabled" class="form-control">
             <option value="true">Yes (Update na deoa obdi)</option>
             <option value="false">No</option>
@@ -619,6 +648,7 @@
     </div>
   </div>
 
+  <!-- Quick Alarm Modal -->
   <div class="modal-backdrop" id="quickAlarmModal">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -640,11 +670,15 @@
     </div>
   </div>
 
+  <!-- Settings Modal -->
   <div class="modal-backdrop" id="settingsModal">
     <div class="modal-sheet">
       <div class="modal-header">
         <h2>Settings</h2>
-        <button type="button" class="mini-btn" id="closeSettingsModal">✕</button>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="water-chip" id="btnOpenSettingsNote" style="padding:7px 12px; font-size:0.8rem; color:var(--accent); border-color:var(--accent); background:var(--accent-glow);">📝 Note</button>
+          <button type="button" class="mini-btn" id="closeSettingsModal">✕</button>
+        </div>
       </div>
 
       <div class="form-group">
@@ -658,14 +692,27 @@
       </div>
 
       <div class="form-group">
-        <label>Alarm Music Add Koro (MP3/WAV/OGG)</label>
-        <input type="file" id="alarmAudioInput" accept="audio/*" class="form-control" />
-        <p id="audioStatus" style="font-size:0.75rem; color:var(--muted); margin-top:6px;">Default: Built-in Daily Routine Tone</p>
-        <button type="button" class="btn-secondary" id="btnTestSound">🔊 Test Alarm Sound</button>
+        <label>Alarm Sound (Phone Alarm Tone Style)</label>
+        <select id="alarmSoundSelect" class="form-control">
+          <option value="classic_alarm">Phone Alarm 1 - Classic Wake Chime</option>
+          <option value="urgent_siren">Phone Alarm 2 - Urgent Dual Pulse</option>
+          <option value="digital_bell">Phone Alarm 3 - Crisp Digital Bell</option>
+        </select>
+        <button type="button" class="btn-secondary" id="btnTestAlarmSound">🔊 Test Alarm Sound (Phone Alarm Level)</button>
       </div>
 
       <div class="form-group">
-        <label>Bar Bar Notification Interval</label>
+        <label>Notification Sound (Missed Task / WhatsApp Style Alert)</label>
+        <select id="notifSoundSelect" class="form-control">
+          <option value="ping_double">Notification 1 - Double Pop Ping</option>
+          <option value="soft_chime">Notification 2 - Soft Alert Chime</option>
+          <option value="sharp_alert">Notification 3 - Sharp Reminder Tone</option>
+        </select>
+        <button type="button" class="btn-secondary" id="btnTestNotifSound">🔔 Test Notification Sound</button>
+      </div>
+
+      <div class="form-group">
+        <label>Kaj Miss Hole Bar Bar Notification Interval</label>
         <select id="nagIntervalSelect" class="form-control">
           <option value="2">Proti 2 Minute por por</option>
           <option value="5" selected>Proti 5 Minute por por</option>
@@ -674,11 +721,30 @@
         </select>
       </div>
 
-      <button type="button" class="btn-secondary" id="btnReqPermSettings">🔔 Allow Notification & Audio Permission</button>
+      <button type="button" class="btn-secondary" id="btnReqPermSettings">🔔 Allow System Notification & Alarm Permission</button>
       <button type="button" class="btn-secondary" id="btnRestoreDefault" style="color:var(--danger);">⚠️ Reset All to Default Routine</button>
     </div>
   </div>
 
+  <!-- Settings Note Modal (Daily Notes with Created + Edited DateTime) -->
+  <div class="modal-backdrop" id="settingsNoteModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2>📝 Daily Notes</h2>
+        <button type="button" class="mini-btn" id="closeSettingsNoteModal">✕</button>
+      </div>
+      <input type="hidden" id="editNoteId" />
+      <div class="form-group">
+        <label id="noteFormLabel">Ajker Note Likho</label>
+        <textarea id="dailyNoteInput" class="form-control" rows="3" placeholder="Ajker kono kotha, plan ba jaruri kichu likhe rakho..."></textarea>
+      </div>
+      <button type="button" class="btn-primary" id="btnSaveDailyNote">Save Note</button>
+      <button type="button" class="btn-secondary" id="btnCancelNoteEdit" style="display:none;">Cancel Edit</button>
+      <div id="dailyNotesList" style="margin-top:14px;"></div>
+    </div>
+  </div>
+
+  <!-- Ringing Alarm Overlay -->
   <div class="alarm-overlay" id="alarmOverlay">
     <div class="pulse-ring">⏰</div>
     <p style="letter-spacing:2px; text-transform:uppercase; font-size:0.85rem; color:#93c5fd;">Daily Routine</p>
@@ -694,7 +760,7 @@
 (function() {
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const FULL_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  const STORAGE_KEY = "dailyRoutineAppData_v3";
+  const STORAGE_KEY = "dailyRoutineAppData_v4";
 
   const DEFAULT_TASKS = [
     { id: "t1", time: "09:00", title: "Ghum theke uthbo", desc: "Sokal 9 tai ghum theke otha", water: 0, alarm: true, nag: true },
@@ -718,10 +784,12 @@
     logs: {},
     waterLogs: {},
     standaloneAlarms: [],
+    dailyNotes: [],
     settings: {
       theme: "amoled",
       nagInterval: 5,
-      customAudioName: ""
+      alarmSound: "classic_alarm",
+      notifSound: "ping_double"
     }
   };
 
@@ -731,12 +799,26 @@
   let lastNagTimestamp = {};
   let lastDateKey = getTodayKey();
   let audioCtx = null;
-  let ringInterval = null;
-  let customAudioEl = null;
+  let alarmLoopTimer = null;
+  let capNotifIdCounter = 100;
+
+  function getCapLocalNotifications() {
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications) {
+      return window.Capacitor.Plugins.LocalNotifications;
+    }
+    return null;
+  }
 
   function getTodayKey() {
     const d = new Date();
     return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+
+  function formatDateTimeNow(dateObj) {
+    const d = dateObj || new Date();
+    const dateStr = d.toLocaleDateString([], { day: "2-digit", month: "short", year: "numeric" });
+    const timeStr = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return dateStr + " • " + timeStr;
   }
 
   function format12Hour(time24) {
@@ -771,7 +853,13 @@
         state.logs = parsed.logs || {};
         state.waterLogs = parsed.waterLogs || {};
         state.standaloneAlarms = Array.isArray(parsed.standaloneAlarms) ? parsed.standaloneAlarms : [];
-        state.settings = Object.assign({ theme: "amoled", nagInterval: 5, customAudioName: "" }, parsed.settings || {});
+        state.dailyNotes = Array.isArray(parsed.dailyNotes) ? parsed.dailyNotes : [];
+        state.settings = Object.assign({
+          theme: "amoled",
+          nagInterval: 5,
+          alarmSound: "classic_alarm",
+          notifSound: "ping_double"
+        }, parsed.settings || {});
       }
     } catch (e) {}
 
@@ -783,47 +871,95 @@
     saveState();
   }
 
-  async function unlockAudioOnce() {
+  async function ensureAudioContext() {
     try {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (AudioContextClass) {
-        if (!audioCtx) audioCtx = new AudioContextClass();
-        if (audioCtx.state === "suspended") await audioCtx.resume();
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!audioCtx) audioCtx = new AudioCtx();
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume();
       }
+      return audioCtx;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function setupNativeChannels() {
+    const capLN = getCapLocalNotifications();
+    if (!capLN || typeof capLN.createChannel !== "function") return;
+    try {
+      await capLN.createChannel({
+        id: "routine_alarm_channel",
+        name: "Routine Alarms",
+        description: "Scheduled routine alarm alerts",
+        importance: 5,
+        visibility: 1,
+        vibration: true
+      });
+      await capLN.createChannel({
+        id: "routine_missed_channel",
+        name: "Missed Task Alerts",
+        description: "WhatsApp-style alerts when a task is missed or pending update",
+        importance: 4,
+        visibility: 1,
+        vibration: true
+      });
     } catch (e) {}
   }
 
   function checkPermissionsUI() {
     const banner = document.getElementById("permBanner");
     if (!banner) return;
-    if (typeof Notification !== "undefined" && Notification.permission !== "granted") {
-      banner.style.display = "flex";
-    } else {
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
       banner.style.display = "none";
+    } else {
+      banner.style.display = "flex";
     }
   }
 
   async function requestAllPermissions() {
-    await unlockAudioOnce();
-    if (typeof Notification !== "undefined") {
+    await ensureAudioContext();
+    const capLN = getCapLocalNotifications();
+    if (capLN && typeof capLN.requestPermissions === "function") {
       try {
-        const perm = await Notification.requestPermission();
-        checkPermissionsUI();
-        if (perm === "granted") {
-          sendSystemNotification("Daily Routine", "Notification & Alarm active hoye geche!");
-        }
+        await capLN.requestPermissions();
+        await setupNativeChannels();
       } catch (e) {}
     }
+    if (typeof Notification !== "undefined") {
+      try {
+        await Notification.requestPermission();
+      } catch (e) {}
+    }
+    checkPermissionsUI();
+    playNotificationSound();
   }
 
-  function sendSystemNotification(title, body, tag) {
+  async function sendAlertNotification(title, body, isAlarm) {
+    const capLN = getCapLocalNotifications();
+    if (capLN && typeof capLN.schedule === "function") {
+      try {
+        capNotifIdCounter += 1;
+        await capLN.schedule({
+          notifications: [{
+            id: capNotifIdCounter,
+            title: title,
+            body: body,
+            channelId: isAlarm ? "routine_alarm_channel" : "routine_missed_channel",
+            schedule: { at: new Date(Date.now() + 200) }
+          }]
+        });
+      } catch (e) {}
+    }
+
     if (typeof Notification !== "undefined" && Notification.permission === "granted") {
       try {
         const n = new Notification(title, {
           body: body,
-          tag: tag || "daily-routine",
+          tag: isAlarm ? "routine-alarm" : "routine-missed",
           renotify: true,
-          requireInteraction: true
+          requireInteraction: Boolean(isAlarm)
         });
         n.onclick = function() {
           window.focus();
@@ -831,6 +967,70 @@
         };
       } catch (e) {}
     }
+  }
+
+  function playTonePattern(kind, gainScale) {
+    ensureAudioContext().then(function(ctx) {
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const vol = Math.min(1, Math.max(0.2, gainScale || 0.9));
+
+      function tone(freq, startOffset, dur, waveType) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = waveType || "triangle";
+        osc.frequency.setValueAtTime(freq, now + startOffset);
+        gain.gain.setValueAtTime(0.001, now + startOffset);
+        gain.gain.linearRampToValueAtTime(vol, now + startOffset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + startOffset);
+        osc.stop(now + startOffset + dur + 0.02);
+      }
+
+      if (kind === "urgent_siren") {
+        tone(960, 0, 0.22, "sawtooth");
+        tone(1280, 0.24, 0.22, "sawtooth");
+        tone(960, 0.48, 0.22, "sawtooth");
+        tone(1280, 0.72, 0.26, "sawtooth");
+      } else if (kind === "digital_bell") {
+        tone(1046.5, 0, 0.18, "sine");
+        tone(1318.5, 0.18, 0.18, "sine");
+        tone(1568.0, 0.36, 0.32, "sine");
+      } else if (kind === "soft_chime") {
+        tone(659.25, 0, 0.22, "sine");
+        tone(880.0, 0.2, 0.28, "sine");
+      } else if (kind === "sharp_alert") {
+        tone(1174.66, 0, 0.14, "square");
+        tone(1174.66, 0.2, 0.14, "square");
+      } else {
+        // classic_alarm
+        tone(880, 0, 0.25, "triangle");
+        tone(1174.66, 0.26, 0.35, "triangle");
+      }
+    });
+  }
+
+  function playAlarmSound() {
+    stopAlarmSound();
+    const soundKey = (state.settings && state.settings.alarmSound) || "classic_alarm";
+    playTonePattern(soundKey, 0.95);
+    alarmLoopTimer = setInterval(function() {
+      playTonePattern(soundKey, 0.95);
+    }, 1400);
+  }
+
+  function stopAlarmSound() {
+    if (alarmLoopTimer) {
+      clearInterval(alarmLoopTimer);
+      alarmLoopTimer = null;
+    }
+  }
+
+  function playNotificationSound() {
+    const soundKey = (state.settings && state.settings.notifSound) || "ping_double";
+    playTonePattern(soundKey, 0.75);
   }
 
   function renderDaysBar() {
@@ -974,7 +1174,7 @@
       document.getElementById("uncheckBtn").style.display = "none";
     }
     toggleActualTime();
-    document.getElementById("checkModal").classList.add("open");
+    openModal("checkModal");
   }
 
   function toggleActualTime() {
@@ -1048,7 +1248,7 @@
       document.getElementById("taskAlarmEnabled").value = "true";
       document.getElementById("taskNagEnabled").value = "true";
     }
-    document.getElementById("taskModal").classList.add("open");
+    openModal("taskModal");
   }
 
   function saveTaskForm() {
@@ -1119,7 +1319,7 @@
 
   function openQuickAlarmModal() {
     renderStandaloneAlarms();
-    document.getElementById("quickAlarmModal").classList.add("open");
+    openModal("quickAlarmModal");
   }
 
   function addStandaloneAlarm() {
@@ -1160,6 +1360,96 @@
         state.standaloneAlarms = state.standaloneAlarms.filter(function(x) { return x.id !== btn.getAttribute("data-sa-del"); });
         saveState();
         renderStandaloneAlarms();
+      });
+    });
+  }
+
+  // Settings Daily Notes with Created + Edited DateTime
+  function openSettingsNoteModal() {
+    resetNoteForm();
+    renderDailyNotes();
+    openModal("settingsNoteModal");
+  }
+
+  function resetNoteForm() {
+    document.getElementById("editNoteId").value = "";
+    document.getElementById("dailyNoteInput").value = "";
+    document.getElementById("noteFormLabel").textContent = "Ajker Note Likho";
+    document.getElementById("btnSaveDailyNote").textContent = "Save Note";
+    document.getElementById("btnCancelNoteEdit").style.display = "none";
+  }
+
+  function saveDailyNote() {
+    const text = document.getElementById("dailyNoteInput").value.trim();
+    if (!text) {
+      alert("Note-e kichu likho!");
+      return;
+    }
+
+    const editId = document.getElementById("editNoteId").value;
+    const nowStamp = formatDateTimeNow(new Date());
+
+    if (editId) {
+      const target = state.dailyNotes.find(function(n) { return n.id === editId; });
+      if (target) {
+        target.text = text;
+        target.editedAt = nowStamp;
+      }
+    } else {
+      state.dailyNotes.unshift({
+        id: "note_" + Date.now(),
+        text: text,
+        createdAt: nowStamp,
+        editedAt: null
+      });
+    }
+
+    saveState();
+    resetNoteForm();
+    renderDailyNotes();
+  }
+
+  function renderDailyNotes() {
+    const container = document.getElementById("dailyNotesList");
+    if (!container) return;
+
+    if (!state.dailyNotes.length) {
+      container.innerHTML = '<p style="font-size:0.82rem; color:var(--muted); text-align:center;">Kono note nei. Uporer box-e likhe save koro.</p>';
+      return;
+    }
+
+    container.innerHTML = state.dailyNotes.map(function(n) {
+      return '<div class="note-card">' +
+        '<div class="note-text">' + escapeHtml(n.text) + '</div>' +
+        '<div class="note-meta">' +
+          '<span>🕒 Created: ' + escapeHtml(n.createdAt) + '</span>' +
+          (n.editedAt ? ('<span>✏️ Edited: ' + escapeHtml(n.editedAt) + '</span>') : "") +
+        '</div>' +
+        '<div class="note-actions">' +
+          '<button type="button" class="water-chip" style="color:var(--accent); border-color:var(--accent-glow); background:var(--accent-glow);" data-note-edit="' + escapeHtml(n.id) + '">Edit</button>' +
+          '<button type="button" class="water-chip" style="color:var(--danger); border-color:rgba(239,68,68,0.35); background:rgba(239,68,68,0.12);" data-note-del="' + escapeHtml(n.id) + '">Delete</button>' +
+        '</div>' +
+      '</div>';
+    }).join("");
+
+    container.querySelectorAll("[data-note-edit]").forEach(function(btn) {
+      btn.addEventListener("click", function() {
+        const note = state.dailyNotes.find(function(x) { return x.id === btn.getAttribute("data-note-edit"); });
+        if (!note) return;
+        document.getElementById("editNoteId").value = note.id;
+        document.getElementById("dailyNoteInput").value = note.text;
+        document.getElementById("noteFormLabel").textContent = "Note Edit Korcho (Created time same thakbe, Edit time update hobe)";
+        document.getElementById("btnSaveDailyNote").textContent = "Update Note";
+        document.getElementById("btnCancelNoteEdit").style.display = "block";
+      });
+    });
+
+    container.querySelectorAll("[data-note-del]").forEach(function(btn) {
+      btn.addEventListener("click", function() {
+        if (!confirm("Ei note-ta delete korbe?")) return;
+        state.dailyNotes = state.dailyNotes.filter(function(x) { return x.id !== btn.getAttribute("data-note-del"); });
+        saveState();
+        renderDailyNotes();
       });
     });
   }
@@ -1206,10 +1496,11 @@
           const lastNag = lastNagTimestamp[task.id] || 0;
           if (Date.now() - lastNag >= intervalMs) {
             lastNagTimestamp[task.id] = Date.now();
-            sendSystemNotification(
-              "Daily Routine • Update Dao!",
-              format12Hour(task.time) + ' a "' + task.title + '" kajta ki korechile? App khule update dao!',
-              "nag_" + task.id
+            playNotificationSound();
+            sendAlertNotification(
+              "Missed Task Alert • Daily Routine",
+              format12Hour(task.time) + ' a "' + task.title + '" kajta miss/pending ache! Update dao.',
+              false
             );
           }
         }
@@ -1231,59 +1522,11 @@
     document.getElementById("ringingSub").textContent = format12Hour(task.time) + " • Update dao kajta korecho ki na";
     document.getElementById("alarmOverlay").classList.add("ringing");
 
-    sendSystemNotification("Daily Routine Alarm", format12Hour(task.time) + " - " + task.title, "alarm_ring");
-    startAlarmSound();
+    sendAlertNotification("Daily Routine Alarm", format12Hour(task.time) + " - " + task.title, true);
+    playAlarmSound();
     try {
       if (navigator.vibrate) navigator.vibrate([500, 300, 500, 300, 500]);
     } catch (e) {}
-  }
-
-  function startAlarmSound() {
-    stopAlarmSound();
-    if (customAudioEl) {
-      customAudioEl.loop = true;
-      customAudioEl.currentTime = 0;
-      customAudioEl.play().catch(function() {
-        playSynthBeep();
-        ringInterval = setInterval(playSynthBeep, 1500);
-      });
-    } else {
-      playSynthBeep();
-      ringInterval = setInterval(playSynthBeep, 1500);
-    }
-  }
-
-  function playSynthBeep() {
-    try {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContextClass) return;
-      if (!audioCtx) audioCtx = new AudioContextClass();
-      if (audioCtx.state === "suspended") audioCtx.resume();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(880, audioCtx.currentTime);
-      osc.frequency.setValueAtTime(1100, audioCtx.currentTime + 0.15);
-      gain.gain.setValueAtTime(0.35, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.5);
-    } catch (e) {}
-  }
-
-  function stopAlarmSound() {
-    if (ringInterval) {
-      clearInterval(ringInterval);
-      ringInterval = null;
-    }
-    if (customAudioEl) {
-      try {
-        customAudioEl.pause();
-        customAudioEl.currentTime = 0;
-      } catch (e) {}
-    }
   }
 
   function snoozeAlarm() {
@@ -1301,61 +1544,6 @@
     if (activeRingingTask && activeRingingTask.id) {
       openCheckModal(activeRingingTask.id);
     }
-  }
-
-  function testAlarmSound() {
-    unlockAudioOnce().then(function() {
-      startAlarmSound();
-      setTimeout(stopAlarmSound, 2500);
-    });
-  }
-
-  function handleAudioUpload(event) {
-    const file = event.target.files && event.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = function(e) {
-      const blob = new Blob([e.target.result], { type: file.type });
-      saveAudioToIDB(blob, file.name);
-    };
-    reader.readAsArrayBuffer(file);
-  }
-
-  function saveAudioToIDB(blob, name) {
-    try {
-      if (!window.indexedDB) return;
-      const req = indexedDB.open("DailyRoutineMediaDB", 1);
-      req.onupgradeneeded = function(e) { e.target.result.createObjectStore("audio"); };
-      req.onsuccess = function(e) {
-        const db = e.target.result;
-        const tx = db.transaction("audio", "readwrite");
-        tx.objectStore("audio").put(blob, "alarmTone");
-        tx.oncomplete = function() {
-          state.settings.customAudioName = name;
-          saveState();
-          document.getElementById("audioStatus").textContent = "Saved Music: " + name;
-          customAudioEl = new Audio(URL.createObjectURL(blob));
-        };
-      };
-    } catch (e) {}
-  }
-
-  function loadCustomAudioFromIDB() {
-    try {
-      if (!window.indexedDB) return;
-      const req = indexedDB.open("DailyRoutineMediaDB", 1);
-      req.onupgradeneeded = function(e) { e.target.result.createObjectStore("audio"); };
-      req.onsuccess = function(e) {
-        const db = e.target.result;
-        const tx = db.transaction("audio", "readonly");
-        const getReq = tx.objectStore("audio").get("alarmTone");
-        getReq.onsuccess = function() {
-          if (getReq.result) {
-            customAudioEl = new Audio(URL.createObjectURL(getReq.result));
-          }
-        };
-      };
-    } catch (e) {}
   }
 
   function openModal(id) {
@@ -1414,34 +1602,59 @@
     document.getElementById("btnAddStandaloneAlarm").addEventListener("click", addStandaloneAlarm);
 
     document.getElementById("closeSettingsModal").addEventListener("click", function() { closeModal("settingsModal"); });
+    document.getElementById("btnOpenSettingsNote").addEventListener("click", openSettingsNoteModal);
+    document.getElementById("closeSettingsNoteModal").addEventListener("click", function() { closeModal("settingsNoteModal"); });
+    document.getElementById("btnSaveDailyNote").addEventListener("click", saveDailyNote);
+    document.getElementById("btnCancelNoteEdit").addEventListener("click", resetNoteForm);
+
     document.querySelectorAll(".theme-option").forEach(function(el) {
       el.addEventListener("click", function() {
         setTheme(el.getAttribute("data-set-theme"), true);
       });
     });
-    document.getElementById("alarmAudioInput").addEventListener("change", handleAudioUpload);
-    document.getElementById("btnTestSound").addEventListener("click", testAlarmSound);
+
+    document.getElementById("alarmSoundSelect").addEventListener("change", function(e) {
+      state.settings.alarmSound = e.target.value;
+      saveState();
+      playAlarmSound();
+      setTimeout(stopAlarmSound, 1600);
+    });
+
+    document.getElementById("btnTestAlarmSound").addEventListener("click", function() {
+      playAlarmSound();
+      setTimeout(stopAlarmSound, 2200);
+    });
+
+    document.getElementById("notifSoundSelect").addEventListener("change", function(e) {
+      state.settings.notifSound = e.target.value;
+      saveState();
+      playNotificationSound();
+    });
+
+    document.getElementById("btnTestNotifSound").addEventListener("click", playNotificationSound);
+
     document.getElementById("nagIntervalSelect").addEventListener("change", function(e) {
       state.settings.nagInterval = parseInt(e.target.value, 10) || 5;
       saveState();
     });
-    document.getElementById("btnRestoreDefault").addEventListener("click", restoreDefaultRoutine);
 
+    document.getElementById("btnRestoreDefault").addEventListener("click", restoreDefaultRoutine);
     document.getElementById("btnSnooze").addEventListener("click", snoozeAlarm);
     document.getElementById("btnDismissOpen").addEventListener("click", dismissAndOpenCheck);
 
-    document.body.addEventListener("pointerdown", unlockAudioOnce, { once: true });
+    document.body.addEventListener("pointerdown", function() {
+      ensureAudioContext();
+      setupNativeChannels();
+    }, { once: true });
   }
 
   function init() {
     loadState();
     setTheme(state.settings.theme || "amoled", false);
+    document.getElementById("alarmSoundSelect").value = state.settings.alarmSound || "classic_alarm";
+    document.getElementById("notifSoundSelect").value = state.settings.notifSound || "ping_double";
     document.getElementById("nagIntervalSelect").value = String(state.settings.nagInterval || 5);
-    if (state.settings.customAudioName) {
-      document.getElementById("audioStatus").textContent = "Saved Music: " + state.settings.customAudioName;
-    }
 
-    loadCustomAudioFromIDB();
     checkPermissionsUI();
     renderDaysBar();
     renderAll();
