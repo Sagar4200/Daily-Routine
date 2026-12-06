@@ -30,7 +30,6 @@ jobs:
           if [ -z "$SDK_ROOT" ] && [ -d "/usr/local/lib/android/sdk" ]; then
             SDK_ROOT="/usr/local/lib/android/sdk"
           fi
-          echo "Using Android SDK at: $SDK_ROOT"
           echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> $GITHUB_ENV
           echo "$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/platform-tools:$SDK_ROOT/build-tools/34.0.0" >> $GITHUB_PATH
@@ -45,19 +44,11 @@ jobs:
           mkdir -p www
           cp index.html www/index.html
 
-          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          REPO=$(echo "${{ github.event.repository.name }}")
-          LIVE_URL="https://${OWNER}.github.io/${REPO}/"
-
           cat <<EOF > capacitor.config.json
           {
             "appId": "com.sagar.dailyroutine",
             "appName": "Daily Routine",
-            "webDir": "www",
-            "server": {
-              "url": "${LIVE_URL}",
-              "cleartext": true
-            }
+            "webDir": "www"
           }
           EOF
 
