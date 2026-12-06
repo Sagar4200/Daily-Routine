@@ -575,7 +575,6 @@
 
   <button type="button" class="fab" id="btnAddTask">+ Notun Kaj</button>
 
-  <!-- Task Check-in Modal -->
   <div class="modal-backdrop" id="checkModal">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -602,7 +601,6 @@
     </div>
   </div>
 
-  <!-- Add / Edit Task Modal -->
   <div class="modal-backdrop" id="taskModal">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -648,7 +646,6 @@
     </div>
   </div>
 
-  <!-- Quick Alarm Modal -->
   <div class="modal-backdrop" id="quickAlarmModal">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -670,7 +667,6 @@
     </div>
   </div>
 
-  <!-- Settings Modal -->
   <div class="modal-backdrop" id="settingsModal">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -726,7 +722,6 @@
     </div>
   </div>
 
-  <!-- Settings Note Modal -->
   <div class="modal-backdrop" id="settingsNoteModal">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -744,7 +739,6 @@
     </div>
   </div>
 
-  <!-- Ringing Alarm Overlay -->
   <div class="alarm-overlay" id="alarmOverlay">
     <div class="pulse-ring">⏰</div>
     <p style="letter-spacing:2px; text-transform:uppercase; font-size:0.85rem; color:#93c5fd;">Daily Routine</p>
@@ -760,7 +754,7 @@
 (function() {
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const FULL_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  const STORAGE_KEY = "dailyRoutineAppData_v5";
+  const STORAGE_KEY = "dailyRoutineAppData_v6";
 
   const DEFAULT_TASKS = [
     { id: "t1", time: "09:00", title: "Ghum theke uthbo", desc: "Sokal 9 tai ghum theke otha", water: 0, alarm: true, nag: true },
@@ -785,6 +779,7 @@
     waterLogs: {},
     standaloneAlarms: [],
     dailyNotes: [],
+    permGrantedOnce: false,
     settings: {
       theme: "amoled",
       nagInterval: 5,
@@ -796,17 +791,15 @@
   let activeCheckTaskId = null;
   let activeRingingTask = null;
   let triggeredAlarmsToday = new Set();
+  let scheduledNativeKeys = new Set();
   let lastNagTimestamp = {};
   let lastDateKey = getTodayKey();
   let audioCtx = null;
   let alarmLoopTimer = null;
-  let capNotifIdCounter = 100;
+  let nativeIdSeed = 2000;
 
-  function getCapLocalNotifications() {
-    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications) {
-      return window.Capacitor.Plugins.LocalNotifications;
-    }
-    return null;
+  function getNativeBridge() {
+    return window.RoutineNativeBridge || null;
   }
 
   function getTodayKey() {
@@ -854,6 +847,7 @@
         state.waterLogs = parsed.waterLogs || {};
         state.standaloneAlarms = Array.isArray(parsed.standaloneAlarms) ? parsed.standaloneAlarms : [];
         state.dailyNotes = Array.isArray(parsed.dailyNotes) ? parsed.dailyNotes : [];
+        state.permGrantedOnce = Boolean(parsed.permGrantedOnce);
         state.settings = Object.assign({
           theme: "amoled",
           nagInterval: 5,
@@ -885,85 +879,77 @@
     }
   }
 
-  async function setupNativeChannels() {
-    const capLN = getCapLocalNotifications();
-    if (!capLN || typeof capLN.createChannel !== "function") return;
-    try {
-      await capLN.createChannel({
-        id: "routine_alarm_channel",
-        name: "Routine Alarms",
-        description: "Scheduled routine alarm alerts",
-        importance: 5,
-        visibility: 1,
-        vibration: true,
-        sound: "default"
-      });
-      await capLN.createChannel({
-        id: "routine_missed_channel",
-        name: "Missed Task Alerts",
-        description: "WhatsApp-style alerts when a task is missed or pending update",
-        importance: 5,
-        visibility: 1,
-        vibration: true,
-        sound: "default"
-      });
-    } catch (e) {}
-  }
-
-  async function checkPermissionsUI() {
+  function updateBannerVisibility() {
     const banner = document.getElementById("permBanner");
     if (!banner) return;
+    const bridge = getNativeBridge();
+    let isGranted = Boolean(state.permGrantedOnce);
 
-    let granted = typeof Notification !== "undefined" && Notification.permission === "granted";
-    const capLN = getCapLocalNotifications();
-    if (capLN && typeof capLN.checkPermissions === "function") {
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      isGranted = true;
+    }
+    if (bridge && typeof bridge.hasNotificationPermission === "function") {
       try {
-        const res = await capLN.checkPermissions();
-        if (res && res.display === "granted") granted = true;
+        if (bridge.hasNotificationPermission()) isGranted = true;
       } catch (e) {}
     }
 
-    banner.style.display = granted ? "none" : "flex";
+    if (isGranted) {
+      state.permGrantedOnce = true;
+      saveState();
+      banner.style.display = "none";
+    } else {
+      banner.style.display = "flex";
+    }
   }
 
   async function requestAllPermissions() {
     await ensureAudioContext();
-    const capLN = getCapLocalNotifications();
-    if (capLN && typeof capLN.requestPermissions === "function") {
+    const bridge = getNativeBridge();
+    if (bridge && typeof bridge.requestPermissionsAndSettings === "function") {
       try {
-        await capLN.requestPermissions();
-        await setupNativeChannels();
+        bridge.requestPermissionsAndSettings();
+        state.permGrantedOnce = true;
+        saveState();
       } catch (e) {}
     }
     if (typeof Notification !== "undefined") {
       try {
-        await Notification.requestPermission();
+        const res = await Notification.requestPermission();
+        if (res === "granted") {
+          state.permGrantedOnce = true;
+          saveState();
+        }
       } catch (e) {}
     }
-    await checkPermissionsUI();
+    updateBannerVisibility();
+    syncNativeSchedules();
     playNotificationSound();
   }
 
-  async function sendAlertNotification(title, body, isAlarm, delayMs) {
-    const capLN = getCapLocalNotifications();
-    if (capLN && typeof capLN.schedule === "function") {
+  function scheduleNativeAlarmAt(uniqueKey, triggerEpochMs, title, body, isAlarm) {
+    if (triggerEpochMs <= Date.now()) return;
+    if (scheduledNativeKeys.has(uniqueKey)) return;
+    const bridge = getNativeBridge();
+    if (bridge && typeof bridge.scheduleAlarm === "function") {
       try {
-        capNotifIdCounter += 1;
-        const fireAt = new Date(Date.now() + (delayMs || 250));
-        await capLN.schedule({
-          notifications: [{
-            id: capNotifIdCounter,
-            title: title,
-            body: body,
-            channelId: isAlarm ? "routine_alarm_channel" : "routine_missed_channel",
-            schedule: { at: fireAt, allowWhileIdle: true },
-            sound: "default"
-          }]
-        });
+        nativeIdSeed += 1;
+        bridge.scheduleAlarm(nativeIdSeed, triggerEpochMs, String(title || "Daily Routine"), String(body || ""), Boolean(isAlarm));
+        scheduledNativeKeys.add(uniqueKey);
       } catch (e) {}
     }
+  }
 
-    if (!delayMs && typeof Notification !== "undefined" && Notification.permission === "granted") {
+  function fireImmediateNativeAlert(title, body, isAlarm) {
+    const bridge = getNativeBridge();
+    if (bridge && typeof bridge.showInstantAlert === "function") {
+      try {
+        nativeIdSeed += 1;
+        bridge.showInstantAlert(nativeIdSeed, String(title || "Daily Routine"), String(body || ""), Boolean(isAlarm));
+        return;
+      } catch (e) {}
+    }
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
       try {
         const n = new Notification(title, {
           body: body,
@@ -979,11 +965,47 @@
     }
   }
 
+  function syncNativeSchedules() {
+    const todayKey = getTodayKey();
+    const todayTasks = state.routines[new Date().getDay()] || [];
+    const todayLogs = state.logs[todayKey] || {};
+    const now = new Date();
+
+    todayTasks.forEach(function(task) {
+      const isDone = Boolean(todayLogs[task.id] && todayLogs[task.id].done);
+      if (!task.alarm || isDone) return;
+      const parts = (task.time || "00:00").split(":");
+      const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), parseInt(parts[0], 10), parseInt(parts[1] || "0", 10), 0, 0);
+      const key = "task_" + todayKey + "_" + task.id + "_" + task.time;
+      scheduleNativeAlarmAt(
+        key,
+        target.getTime(),
+        "Daily Routine Alarm (" + format12Hour(task.time) + ")",
+        task.title + (task.desc ? (" — " + task.desc) : ""),
+        true
+      );
+    });
+
+    state.standaloneAlarms.forEach(function(sa) {
+      if (!sa.enabled) return;
+      const parts = (sa.time || "00:00").split(":");
+      const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), parseInt(parts[0], 10), parseInt(parts[1] || "0", 10), 0, 0);
+      const key = "sa_" + todayKey + "_" + sa.id + "_" + sa.time;
+      scheduleNativeAlarmAt(
+        key,
+        target.getTime(),
+        "Daily Routine Alarm (" + format12Hour(sa.time) + ")",
+        sa.label || "Daily Routine",
+        true
+      );
+    });
+  }
+
   function playTonePattern(kind, gainScale) {
     ensureAudioContext().then(function(ctx) {
       if (!ctx) return;
       const now = ctx.currentTime;
-      const vol = Math.min(1, Math.max(0.2, gainScale || 0.95));
+      const vol = Math.min(1, Math.max(0.25, gainScale || 0.95));
 
       function tone(freq, startOffset, dur, waveType) {
         const osc = ctx.createOscillator();
@@ -1293,9 +1315,11 @@
       });
     }
 
+    scheduledNativeKeys.clear();
     saveState();
     closeModal("taskModal");
     renderAll();
+    syncNativeSchedules();
   }
 
   function deleteTask(id) {
@@ -1311,8 +1335,10 @@
     for (let d = 0; d < 7; d++) {
       state.routines[d] = JSON.parse(JSON.stringify(template));
     }
+    scheduledNativeKeys.clear();
     saveState();
     alert("Sob dine routine copy hoye geche!");
+    syncNativeSchedules();
   }
 
   function resetTodayLogs() {
@@ -1321,9 +1347,11 @@
     state.logs[key] = {};
     state.waterLogs[key] = 0;
     triggeredAlarmsToday.clear();
+    scheduledNativeKeys.clear();
     lastNagTimestamp = {};
     saveState();
     renderAll();
+    syncNativeSchedules();
   }
 
   function openQuickAlarmModal() {
@@ -1339,8 +1367,10 @@
       return;
     }
     state.standaloneAlarms.push({ id: "sa_" + Date.now(), time: time, label: label, enabled: true });
+    scheduledNativeKeys.clear();
     saveState();
     renderStandaloneAlarms();
+    syncNativeSchedules();
   }
 
   function renderStandaloneAlarms() {
@@ -1359,8 +1389,10 @@
       btn.addEventListener("click", function() {
         const a = state.standaloneAlarms.find(function(x) { return x.id === btn.getAttribute("data-sa-toggle"); });
         if (a) a.enabled = !a.enabled;
+        scheduledNativeKeys.clear();
         saveState();
         renderStandaloneAlarms();
+        syncNativeSchedules();
       });
     });
 
@@ -1469,10 +1501,12 @@
     if (todayKey !== lastDateKey) {
       lastDateKey = todayKey;
       triggeredAlarmsToday.clear();
+      scheduledNativeKeys.clear();
       lastNagTimestamp = {};
       state.selectedDay = now.getDay();
       renderDaysBar();
       renderAll();
+      syncNativeSchedules();
     }
 
     const clockEl = document.getElementById("liveClock");
@@ -1491,18 +1525,6 @@
       const isDone = Boolean(todayLogs[task.id] && todayLogs[task.id].done);
       const alarmKey = todayKey + "_" + task.id + "_" + curHHMM;
 
-      if (task.alarm && !isDone) {
-        const parts = (task.time || "00:00").split(":");
-        const target = new Date();
-        target.setHours(parseInt(parts[0], 10), parseInt(parts[1] || "0", 10), 0, 0);
-        const diffMs = target.getTime() - Date.now();
-        const preKey = "pre_" + todayKey + "_" + task.id + "_" + task.time;
-        if (diffMs > 0 && diffMs <= 90000 && !triggeredAlarmsToday.has(preKey)) {
-          triggeredAlarmsToday.add(preKey);
-          sendAlertNotification("Daily Routine Alarm", format12Hour(task.time) + " - " + task.title, true, diffMs);
-        }
-      }
-
       if (task.alarm && !isDone && task.time === curHHMM && curSec <= 2 && !triggeredAlarmsToday.has(alarmKey)) {
         triggeredAlarmsToday.add(alarmKey);
         triggerAlarmRing(task);
@@ -1517,11 +1539,18 @@
           if (Date.now() - lastNag >= intervalMs) {
             lastNagTimestamp[task.id] = Date.now();
             playNotificationSound();
-            sendAlertNotification(
+            fireImmediateNativeAlert(
               "Missed Task Alert • Daily Routine",
               format12Hour(task.time) + ' a "' + task.title + '" kajta miss/pending ache! Update dao.',
-              false,
-              0
+              false
+            );
+            const nextRepeatMs = Date.now() + intervalMs;
+            scheduleNativeAlarmAt(
+              "nag_repeat_" + todayKey + "_" + task.id + "_" + Math.floor(nextRepeatMs / 1000),
+              nextRepeatMs,
+              "Missed Task Alert • Daily Routine",
+              format12Hour(task.time) + ' a "' + task.title + '" kajta ekhono pending! Update dao.',
+              false
             );
           }
         }
@@ -1543,7 +1572,7 @@
     document.getElementById("ringingSub").textContent = format12Hour(task.time) + " • Update dao kajta korecho ki na";
     document.getElementById("alarmOverlay").classList.add("ringing");
 
-    sendAlertNotification("Daily Routine Alarm", format12Hour(task.time) + " - " + task.title, true, 0);
+    fireImmediateNativeAlert("Daily Routine Alarm", format12Hour(task.time) + " - " + task.title, true);
     playAlarmSound();
     try {
       if (navigator.vibrate) navigator.vibrate([500, 300, 500, 300, 500]);
@@ -1555,7 +1584,8 @@
     document.getElementById("alarmOverlay").classList.remove("ringing");
     const task = activeRingingTask;
     if (task) {
-      sendAlertNotification("Snoozed Alarm • Daily Routine", task.title + " (5 min pore)", true, 5 * 60 * 1000);
+      const snoozeAt = Date.now() + 5 * 60 * 1000;
+      scheduleNativeAlarmAt("snooze_" + Date.now(), snoozeAt, "Snoozed Alarm • Daily Routine", task.title + " (5 min pore)", true);
       setTimeout(function() { triggerAlarmRing(task); }, 5 * 60 * 1000);
     }
   }
@@ -1594,8 +1624,10 @@
     for (let d = 0; d < 7; d++) {
       state.routines[d] = JSON.parse(JSON.stringify(DEFAULT_TASKS));
     }
+    scheduledNativeKeys.clear();
     saveState();
     renderAll();
+    syncNativeSchedules();
     closeModal("settingsModal");
   }
 
@@ -1666,7 +1698,7 @@
 
     document.body.addEventListener("pointerdown", function() {
       ensureAudioContext();
-      setupNativeChannels();
+      updateBannerVisibility();
     }, { once: true });
   }
 
@@ -1677,11 +1709,11 @@
     document.getElementById("notifSoundSelect").value = state.settings.notifSound || "ping_double";
     document.getElementById("nagIntervalSelect").value = String(state.settings.nagInterval || 5);
 
-    checkPermissionsUI();
-    setupNativeChannels();
+    updateBannerVisibility();
     renderDaysBar();
     renderAll();
     bindEvents();
+    syncNativeSchedules();
     masterTick();
     setInterval(masterTick, 1000);
   }
