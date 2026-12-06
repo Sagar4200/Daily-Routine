@@ -48,7 +48,13 @@ jobs:
           {
             "appId": "com.sagar.dailyroutine",
             "appName": "Daily Routine",
-            "webDir": "www"
+            "webDir": "www",
+            "plugins": {
+              "LocalNotifications": {
+                "smallIcon": "ic_stat_icon_config_sample",
+                "iconColor": "#3B82F6"
+              }
+            }
           }
           EOF
 
