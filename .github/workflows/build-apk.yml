@@ -55,275 +55,66 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Patch Native AlarmManager, Receiver & MainActivity
+      - name: Install Native Alarm Code & Patch Manifest
         run: |
-          python3 -c '
-          import os, glob
+          set -e
+          JAVA_DST="android/app/src/main/java/com/sagar/dailyroutine"
+          mkdir -p "$JAVA_DST"
+          cp native-android/*.java "$JAVA_DST/"
+          ls -la "$JAVA_DST"
 
-          manifest_path = "android/app/src/main/AndroidManifest.xml"
-          with open(manifest_path, "r") as f:
-              content = f.read()
+          python3 - <<'PYEOF'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
 
-          perms = (
-              "    <uses-permission android:name=\"android.permission.INTERNET\" />\n"
-              "    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />\n"
-              "    <uses-permission android:name=\"android.permission.SCHEDULE_EXACT_ALARM\" />\n"
-              "    <uses-permission android:name=\"android.permission.USE_EXACT_ALARM\" />\n"
-              "    <uses-permission android:name=\"android.permission.WAKE_LOCK\" />\n"
-              "    <uses-permission android:name=\"android.permission.VIBRATE\" />\n"
-              "    <uses-permission android:name=\"android.permission.RECEIVE_BOOT_COMPLETED\" />\n"
-              "    <uses-permission android:name=\"android.permission.USE_FULL_SCREEN_INTENT\" />\n"
-          )
-          if "POST_NOTIFICATIONS" not in content:
-              content = content.replace("<application", perms + "    <application")
+          perms = [
+              "INTERNET",
+              "POST_NOTIFICATIONS",
+              "SCHEDULE_EXACT_ALARM",
+              "USE_EXACT_ALARM",
+              "WAKE_LOCK",
+              "VIBRATE",
+              "RECEIVE_BOOT_COMPLETED",
+              "USE_FULL_SCREEN_INTENT",
+              "FOREGROUND_SERVICE",
+              "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+              "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+          ]
+          add = ""
+          for n in perms:
+              if ('android:name="android.permission.%s"' % n) not in s:
+                  add += '    <uses-permission android:name="android.permission.%s" />\n' % n
+          if add:
+              s = s.replace("<application", add + "    <application", 1)
 
-          if "android:usesCleartextTraffic" not in content:
-              content = content.replace("<application", "<application android:usesCleartextTraffic=\"true\"")
+          comp = """        <service
+            android:name="com.sagar.dailyroutine.AlarmRingService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+          <receiver
+            android:name="com.sagar.dailyroutine.RoutineAlarmReceiver"
+            android:exported="false" />
+          <receiver
+            android:name="com.sagar.dailyroutine.RoutineBootReceiver"
+            android:exported="true">
+            <intent-filter>
+              <action android:name="android.intent.action.BOOT_COMPLETED" />
+              <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+              <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+              <action android:name="android.intent.action.TIME_SET" />
+              <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+          </receiver>
+          """
+          if "AlarmRingService" not in s:
+              s = s.replace("</application>", comp + "    </application>", 1)
 
-          receiver_decl = (
-              "        <receiver\n"
-              "            android:name=\"com.sagar.dailyroutine.RoutineAlarmReceiver\"\n"
-              "            android:enabled=\"true\"\n"
-              "            android:exported=\"false\" />\n"
-          )
-          if "RoutineAlarmReceiver" not in content:
-              content = content.replace("</application>", receiver_decl + "    </application>")
+          open(p, "w", encoding="utf-8").write(s)
+          print(s)
+          PYEOF
 
-          with open(manifest_path, "w") as f:
-              f.write(content)
-
-          java_dir = "android/app/src/main/java/com/sagar/dailyroutine"
-          os.makedirs(java_dir, exist_ok=True)
-
-          receiver_code = """package com.sagar.dailyroutine;
-
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
-import android.content.BroadcastReceiver;
-import android.content.Context;
-import android.content.Intent;
-import android.media.AudioAttributes;
-import android.media.RingtoneManager;
-import android.net.Uri;
-import android.os.Build;
-import android.os.PowerManager;
-import androidx.core.app.NotificationCompat;
-
-public class RoutineAlarmReceiver extends BroadcastReceiver {
-    public static final String ALARM_CHANNEL_ID = "daily_routine_alarm_v1";
-    public static final String NOTIF_CHANNEL_ID = "daily_routine_missed_v1";
-
-    public static void ensureChannels(Context ctx) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return;
-
-            Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-            if (alarmUri == null) alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-
-            AudioAttributes alarmAttrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build();
-
-            NotificationChannel alarmCh = new NotificationChannel(
-                    ALARM_CHANNEL_ID,
-                    "Daily Routine Alarm",
-                    NotificationManager.IMPORTANCE_HIGH
-            );
-            alarmCh.setDescription("Alarm alerts using phone alarm sound");
-            alarmCh.enableVibration(true);
-            alarmCh.setSound(alarmUri, alarmAttrs);
-            nm.createNotificationChannel(alarmCh);
-
-            Uri notifUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-            if (notifUri == null) notifUri = alarmUri;
-
-            AudioAttributes notifAttrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build();
-
-            NotificationChannel missedCh = new NotificationChannel(
-                    NOTIF_CHANNEL_ID,
-                    "Missed Task Alerts",
-                    NotificationManager.IMPORTANCE_HIGH
-            );
-            missedCh.setDescription("Missed task alerts using phone notification sound");
-            missedCh.enableVibration(true);
-            missedCh.setSound(notifUri, notifAttrs);
-            nm.createNotificationChannel(missedCh);
-        }
-    }
-
-    @Override
-    public void onReceive(Context context, Intent intent) {
-        ensureChannels(context);
-        int id = intent.getIntExtra("id", (int) (System.currentTimeMillis() % 100000));
-        String title = intent.getStringExtra("title");
-        String body = intent.getStringExtra("body");
-        boolean isAlarm = intent.getBooleanExtra("isAlarm", true);
-
-        if (title == null) title = "Daily Routine";
-        if (body == null) body = "Update dao kajta korecho ki na";
-
-        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-        PowerManager.WakeLock wl = null;
-        try {
-            if (pm != null) {
-                wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DailyRoutine:AlarmWakeLock");
-                wl.acquire(5000);
-            }
-        } catch (Exception ignored) {}
-
-        Intent openIntent = new Intent(context, MainActivity.class);
-        openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
-        }
-        PendingIntent pi = PendingIntent.getActivity(context, id, openIntent, flags);
-
-        Uri soundUri = isAlarm
-                ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                : RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-        if (soundUri == null) {
-            soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-        }
-
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, isAlarm ? ALARM_CHANNEL_ID : NOTIF_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(isAlarm ? NotificationCompat.CATEGORY_ALARM : NotificationCompat.CATEGORY_REMINDER)
-                .setAutoCancel(true)
-                .setDefaults(NotificationCompat.DEFAULT_VIBRATE)
-                .setSound(soundUri)
-                .setContentIntent(pi);
-
-        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
-            nm.notify(id, builder.build());
-        }
-
-        if (wl != null && wl.isHeld()) {
-            try { wl.release(); } catch (Exception ignored) {}
-        }
-    }
-}
-"""
-          with open(os.path.join(java_dir, "RoutineAlarmReceiver.java"), "w") as f:
-              f.write(receiver_code)
-
-          main_activity_code = """package com.sagar.dailyroutine;
-
-import android.Manifest;
-import android.app.AlarmManager;
-import android.app.PendingIntent;
-import android.content.Context;
-import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.os.Build;
-import android.os.Bundle;
-import android.provider.Settings;
-import android.webkit.JavascriptInterface;
-import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
-import com.getcapacitor.BridgeActivity;
-
-public class MainActivity extends BridgeActivity {
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        RoutineAlarmReceiver.ensureChannels(this);
-
-        if (getBridge() != null && getBridge().getWebView() != null) {
-            getBridge().getWebView().addJavascriptInterface(new NativeBridge(this), "RoutineNativeBridge");
-        }
-    }
-
-    public class NativeBridge {
-        private final Context ctx;
-        NativeBridge(Context c) { this.ctx = c; }
-
-        @JavascriptInterface
-        public boolean hasNotificationPermission() {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                return ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
-            }
-            return true;
-        }
-
-        @JavascriptInterface
-        public void requestPermissionsAndSettings() {
-            RoutineAlarmReceiver.ensureChannels(ctx);
-            runOnUiThread(() -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                        ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1001);
-                    }
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-                    if (am != null && !am.canScheduleExactAlarms()) {
-                        try {
-                            Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            ctx.startActivity(intent);
-                        } catch (Exception ignored) {}
-                    }
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void scheduleAlarm(int id, long triggerAtMs, String title, String body, boolean isAlarm) {
-            RoutineAlarmReceiver.ensureChannels(ctx);
-            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-            if (am == null) return;
-
-            Intent intent = new Intent(ctx, RoutineAlarmReceiver.class);
-            intent.putExtra("id", id);
-            intent.putExtra("title", title);
-            intent.putExtra("body", body);
-            intent.putExtra("isAlarm", isAlarm);
-
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                flags |= PendingIntent.FLAG_IMMUTABLE;
-            }
-            PendingIntent pi = PendingIntent.getBroadcast(ctx, id, intent, flags);
-
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && isAlarm) {
-                    AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(triggerAtMs, pi);
-                    am.setAlarmClock(info, pi);
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
-                } else {
-                    am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
-                }
-            } catch (Exception ignored) {}
-        }
-
-        @JavascriptInterface
-        public void showInstantAlert(int id, String title, String body, boolean isAlarm) {
-            RoutineAlarmReceiver.ensureChannels(ctx);
-            Intent intent = new Intent(ctx, RoutineAlarmReceiver.class);
-            intent.putExtra("id", id);
-            intent.putExtra("title", title);
-            intent.putExtra("body", body);
-            intent.putExtra("isAlarm", isAlarm);
-            ctx.sendBroadcast(intent);
-        }
-    }
-}
-"""
-          with open(os.path.join(java_dir, "MainActivity.java"), "w") as f:
-              f.write(main_activity_code)
-          '
+          grep -q "AlarmRingService" android/app/src/main/AndroidManifest.xml
+          grep -q "RoutineBootReceiver" android/app/src/main/AndroidManifest.xml
 
       - name: Build Debug APK
         run: |
@@ -336,4 +127,4 @@ public class MainActivity extends BridgeActivity {
         with:
           name: Daily-Routine-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
-          
+          if-no-files-found: error
