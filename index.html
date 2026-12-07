@@ -749,8 +749,7 @@
       <button type="button" class="btn-dismiss" id="btnDismissOpen">Stop & Update</button>
     </div>
   </div>
-
-<script>
+  <script>
 (function() {
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const FULL_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -834,6 +833,7 @@
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {}
+    syncNativeSchedules();
   }
 
   function loadState() {
@@ -865,6 +865,18 @@
     saveState();
   }
 
+  const ALARM_SOUND_KEYS = ["classic_alarm", "urgent_siren", "digital_bell"];
+  const NOTIF_SOUND_KEYS = ["ping_double", "soft_chime", "sharp_alert"];
+  let permFlowActive = false;
+  let permFlowSteps = 0;
+  let permFlowLastKey = "";
+  let syncTimer = null;
+
+  function hasNative(fnName) {
+    const b = getNativeBridge();
+    return Boolean(b && typeof b[fnName] === "function");
+  }
+
   async function ensureAudioContext() {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -879,76 +891,104 @@
     }
   }
 
+  // ---------- Permissions (native status is the single source of truth) ----------
+  function getNativePermStatus() {
+    if (!hasNative("getPermissionStatus")) return null;
+    try {
+      return JSON.parse(getNativeBridge().getPermissionStatus());
+    } catch (e) {
+      return null;
+    }
+  }
+
   function updateBannerVisibility() {
     const banner = document.getElementById("permBanner");
     if (!banner) return;
-    const bridge = getNativeBridge();
-    let isGranted = Boolean(state.permGrantedOnce);
-
-    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-      isGranted = true;
-    }
-    if (bridge && typeof bridge.hasNotificationPermission === "function") {
-      try {
-        if (bridge.hasNotificationPermission()) isGranted = true;
-      } catch (e) {}
-    }
-
-    if (isGranted) {
-      state.permGrantedOnce = true;
-      saveState();
-      banner.style.display = "none";
+    const st = getNativePermStatus();
+    let granted;
+    if (st) {
+      granted = Boolean(st.notif && st.exact);
+    } else if (typeof Notification !== "undefined") {
+      granted = Notification.permission === "granted";
     } else {
-      banner.style.display = "flex";
+      granted = true;
+    }
+    banner.style.display = granted ? "none" : "flex";
+  }
+
+  function firstMissingPermKey(st) {
+    if (!st) return "";
+    if (!st.notif) return "notif";
+    if (!st.exact) return "exact";
+    if (!st.battery && !st.batteryAsked) return "battery";
+    return "";
+  }
+
+  function continuePermFlow() {
+    if (!permFlowActive) return;
+    const key = firstMissingPermKey(getNativePermStatus());
+    if (!key || key === permFlowLastKey || permFlowSteps >= 4) {
+      permFlowActive = false;
+      return;
+    }
+    permFlowLastKey = key;
+    permFlowSteps += 1;
+    try {
+      getNativeBridge().requestPermissions();
+    } catch (e) {
+      permFlowActive = false;
     }
   }
 
   async function requestAllPermissions() {
-    await ensureAudioContext();
-    const bridge = getNativeBridge();
-    if (bridge && typeof bridge.requestPermissionsAndSettings === "function") {
-      try {
-        bridge.requestPermissionsAndSettings();
-        state.permGrantedOnce = true;
-        saveState();
-      } catch (e) {}
+    if (hasNative("requestPermissions")) {
+      permFlowActive = true;
+      permFlowSteps = 0;
+      permFlowLastKey = "";
+      continuePermFlow();
+      updateBannerVisibility();
+      return;
     }
+    await ensureAudioContext();
     if (typeof Notification !== "undefined") {
       try {
-        const res = await Notification.requestPermission();
-        if (res === "granted") {
-          state.permGrantedOnce = true;
-          saveState();
-        }
+        await Notification.requestPermission();
       } catch (e) {}
     }
     updateBannerVisibility();
-    syncNativeSchedules();
-    playNotificationSound();
   }
 
-  function scheduleNativeAlarmAt(uniqueKey, triggerEpochMs, title, body, isAlarm) {
-    if (triggerEpochMs <= Date.now()) return;
-    if (scheduledNativeKeys.has(uniqueKey)) return;
-    const bridge = getNativeBridge();
-    if (bridge && typeof bridge.scheduleAlarm === "function") {
-      try {
-        nativeIdSeed += 1;
-        bridge.scheduleAlarm(nativeIdSeed, triggerEpochMs, String(title || "Daily Routine"), String(body || ""), Boolean(isAlarm));
-        scheduledNativeKeys.add(uniqueKey);
-      } catch (e) {}
-    }
+  // ---------- Push schedule to native (AlarmManager reads it even when app is closed) ----------
+  function pushScheduleToNative() {
+    syncTimer = null;
+    if (!hasNative("syncSchedule")) return;
+    try {
+      const todayKey = getTodayKey();
+      const logs = state.logs[todayKey] || {};
+      const doneIds = Object.keys(logs).filter(function(id) {
+        return logs[id] && logs[id].done;
+      });
+      const payload = {
+        routines: state.routines,
+        standalone: state.standaloneAlarms,
+        nagInterval: state.settings.nagInterval || 5,
+        alarmSoundIdx: Math.max(0, ALARM_SOUND_KEYS.indexOf(state.settings.alarmSound)),
+        notifSoundIdx: Math.max(0, NOTIF_SOUND_KEYS.indexOf(state.settings.notifSound)),
+        doneDate: todayKey,
+        doneIds: doneIds
+      };
+      getNativeBridge().syncSchedule(JSON.stringify(payload));
+    } catch (e) {}
   }
 
+  function syncNativeSchedules() {
+    if (!hasNative("syncSchedule")) return;
+    if (syncTimer) clearTimeout(syncTimer);
+    syncTimer = setTimeout(pushScheduleToNative, 250);
+  }
+
+  // ---------- Web-only fallback (when opened in a normal browser) ----------
   function fireImmediateNativeAlert(title, body, isAlarm) {
-    const bridge = getNativeBridge();
-    if (bridge && typeof bridge.showInstantAlert === "function") {
-      try {
-        nativeIdSeed += 1;
-        bridge.showInstantAlert(nativeIdSeed, String(title || "Daily Routine"), String(body || ""), Boolean(isAlarm));
-        return;
-      } catch (e) {}
-    }
     if (typeof Notification !== "undefined" && Notification.permission === "granted") {
       try {
         const n = new Notification(title, {
@@ -963,42 +1003,6 @@
         };
       } catch (e) {}
     }
-  }
-
-  function syncNativeSchedules() {
-    const todayKey = getTodayKey();
-    const todayTasks = state.routines[new Date().getDay()] || [];
-    const todayLogs = state.logs[todayKey] || {};
-    const now = new Date();
-
-    todayTasks.forEach(function(task) {
-      const isDone = Boolean(todayLogs[task.id] && todayLogs[task.id].done);
-      if (!task.alarm || isDone) return;
-      const parts = (task.time || "00:00").split(":");
-      const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), parseInt(parts[0], 10), parseInt(parts[1] || "0", 10), 0, 0);
-      const key = "task_" + todayKey + "_" + task.id + "_" + task.time;
-      scheduleNativeAlarmAt(
-        key,
-        target.getTime(),
-        "Daily Routine Alarm (" + format12Hour(task.time) + ")",
-        task.title + (task.desc ? (" — " + task.desc) : ""),
-        true
-      );
-    });
-
-    state.standaloneAlarms.forEach(function(sa) {
-      if (!sa.enabled) return;
-      const parts = (sa.time || "00:00").split(":");
-      const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), parseInt(parts[0], 10), parseInt(parts[1] || "0", 10), 0, 0);
-      const key = "sa_" + todayKey + "_" + sa.id + "_" + sa.time;
-      scheduleNativeAlarmAt(
-        key,
-        target.getTime(),
-        "Daily Routine Alarm (" + format12Hour(sa.time) + ")",
-        sa.label || "Daily Routine",
-        true
-      );
-    });
   }
 
   function playTonePattern(kind, gainScale) {
@@ -1043,9 +1047,16 @@
     });
   }
 
+  // In the APK these two use the native ALARM / NOTIFICATION streams (test buttons).
   function playAlarmSound() {
     stopAlarmSound();
     const soundKey = (state.settings && state.settings.alarmSound) || "classic_alarm";
+    if (hasNative("testSound")) {
+      try {
+        getNativeBridge().testSound(true, Math.max(0, ALARM_SOUND_KEYS.indexOf(soundKey)));
+      } catch (e) {}
+      return;
+    }
     playTonePattern(soundKey, 0.95);
     alarmLoopTimer = setInterval(function() {
       playTonePattern(soundKey, 0.95);
@@ -1057,10 +1068,21 @@
       clearInterval(alarmLoopTimer);
       alarmLoopTimer = null;
     }
+    if (hasNative("stopTestSound")) {
+      try {
+        getNativeBridge().stopTestSound();
+      } catch (e) {}
+    }
   }
 
   function playNotificationSound() {
     const soundKey = (state.settings && state.settings.notifSound) || "ping_double";
+    if (hasNative("testSound")) {
+      try {
+        getNativeBridge().testSound(false, Math.max(0, NOTIF_SOUND_KEYS.indexOf(soundKey)));
+      } catch (e) {}
+      return;
+    }
     playTonePattern(soundKey, 0.85);
   }
 
@@ -1261,237 +1283,33 @@
   function openTaskModal(taskId) {
     document.getElementById("editTaskId").value = taskId || "";
     if (taskId) {
-      const task = (state.routines[state.selectedDay] || []).find(function(t) { return t.id === taskId; });
-      if (!task) return;
-      document.getElementById("taskModalTitle").textContent = "Kaj Edit Koro";
-      document.getElementById("taskTimeInput").value = task.time || "12:00";
-      document.getElementById("taskWaterInput").value = task.water || 0;
-      document.getElementById("taskTitleInput").value = task.title || "";
-      document.getElementById("taskDescInput").value = task.desc || "";
-      document.getElementById("taskAlarmEnabled").value = String(task.alarm !== false);
-      document.getElementById("taskNagEnabled").value = String(task.nag !== false);
-    } else {
-      document.getElementById("taskModalTitle").textContent = "Notun Kaj Add Koro";
-      document.getElementById("taskTimeInput").value = "12:00";
-      document.getElementById("taskWaterInput").value = "0";
-      document.getElementById("taskTitleInput").value = "";
-      document.getElementById("taskDescInput").value = "";
-      document.getElementById("taskAlarmEnabled").value = "true";
-      document.getElementById("taskNagEnabled").value = "true";
-    }
-    openModal("taskModal");
+        let overlaySuppressUntil = 0;
+
+  function showRingingOverlay(task) {
+    document.getElementById("ringingTitle").textContent = task.title;
+    document.getElementById("ringingSub").textContent = format12Hour(task.time) + " • Update dao kajta korecho ki na";
+    document.getElementById("alarmOverlay").classList.add("ringing");
   }
 
-  function saveTaskForm() {
-    const id = document.getElementById("editTaskId").value;
-    const time = document.getElementById("taskTimeInput").value;
-    const water = parseInt(document.getElementById("taskWaterInput").value || "0", 10) || 0;
-    const title = document.getElementById("taskTitleInput").value.trim();
-    const desc = document.getElementById("taskDescInput").value.trim();
-    const alarm = document.getElementById("taskAlarmEnabled").value === "true";
-    const nag = document.getElementById("taskNagEnabled").value === "true";
-
-    if (!time || !title) {
-      alert("Time r Kajer nam dite hobe!");
-      return;
-    }
-
-    if (!state.routines[state.selectedDay]) state.routines[state.selectedDay] = [];
-
-    if (id) {
-      const idx = state.routines[state.selectedDay].findIndex(function(t) { return t.id === id; });
-      if (idx !== -1) {
-        state.routines[state.selectedDay][idx] = { id: id, time: time, water: water, title: title, desc: desc, alarm: alarm, nag: nag };
+  // APK: the native service is ringing -> just show the overlay (sound is already playing natively)
+  function checkNativeRinging() {
+    if (!hasNative("getRinging")) return;
+    if (Date.now() < overlaySuppressUntil) return;
+    let info = null;
+    try {
+      const raw = getNativeBridge().getRinging();
+      info = raw ? JSON.parse(raw) : null;
+    } catch (e) {}
+    const overlay = document.getElementById("alarmOverlay");
+    const showing = overlay.classList.contains("ringing");
+    if (info) {
+      if (!showing || !activeRingingTask || activeRingingTask.sig !== info.sig) {
+        activeRingingTask = { id: info.taskId || null, title: info.title, time: info.time, sig: info.sig };
+        showRingingOverlay(activeRingingTask);
       }
-    } else {
-      state.routines[state.selectedDay].push({
-        id: "t_" + Date.now(),
-        time: time,
-        water: water,
-        title: title,
-        desc: desc,
-        alarm: alarm,
-        nag: nag
-      });
+    } else if (showing) {
+      overlay.classList.remove("ringing");
     }
-
-    scheduledNativeKeys.clear();
-    saveState();
-    closeModal("taskModal");
-    renderAll();
-    syncNativeSchedules();
-  }
-
-  function deleteTask(id) {
-    if (!confirm("Ei kajta delete korbe?")) return;
-    state.routines[state.selectedDay] = (state.routines[state.selectedDay] || []).filter(function(t) { return t.id !== id; });
-    saveState();
-    renderAll();
-  }
-
-  function copyDayRoutine() {
-    if (!confirm(FULL_DAYS[state.selectedDay] + "-er routine sob dine copy korbe?")) return;
-    const template = JSON.parse(JSON.stringify(state.routines[state.selectedDay] || []));
-    for (let d = 0; d < 7; d++) {
-      state.routines[d] = JSON.parse(JSON.stringify(template));
-    }
-    scheduledNativeKeys.clear();
-    saveState();
-    alert("Sob dine routine copy hoye geche!");
-    syncNativeSchedules();
-  }
-
-  function resetTodayLogs() {
-    if (!confirm("Ajker sob tick mark reset korbe?")) return;
-    const key = getTodayKey();
-    state.logs[key] = {};
-    state.waterLogs[key] = 0;
-    triggeredAlarmsToday.clear();
-    scheduledNativeKeys.clear();
-    lastNagTimestamp = {};
-    saveState();
-    renderAll();
-    syncNativeSchedules();
-  }
-
-  function openQuickAlarmModal() {
-    renderStandaloneAlarms();
-    openModal("quickAlarmModal");
-  }
-
-  function addStandaloneAlarm() {
-    const time = document.getElementById("quickAlarmTime").value;
-    const label = document.getElementById("quickAlarmLabel").value.trim() || "Daily Routine";
-    if (!time) {
-      alert("Alarm time set koro!");
-      return;
-    }
-    state.standaloneAlarms.push({ id: "sa_" + Date.now(), time: time, label: label, enabled: true });
-    scheduledNativeKeys.clear();
-    saveState();
-    renderStandaloneAlarms();
-    syncNativeSchedules();
-  }
-
-  function renderStandaloneAlarms() {
-    const box = document.getElementById("standaloneAlarmList");
-    box.innerHTML = state.standaloneAlarms.map(function(a) {
-      return '<div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg); padding:10px 12px; border-radius:10px; border:1px solid var(--card-border);">' +
-        '<div><strong>' + format12Hour(a.time) + '</strong><div style="font-size:0.78rem; color:var(--muted);">' + escapeHtml(a.label) + '</div></div>' +
-        '<div style="display:flex; gap:8px;">' +
-          '<button type="button" class="mini-btn" data-sa-toggle="' + escapeHtml(a.id) + '">' + (a.enabled ? "🔔" : "🔕") + '</button>' +
-          '<button type="button" class="mini-btn" data-sa-del="' + escapeHtml(a.id) + '">🗑️</button>' +
-        '</div>' +
-      '</div>';
-    }).join("");
-
-    box.querySelectorAll("[data-sa-toggle]").forEach(function(btn) {
-      btn.addEventListener("click", function() {
-        const a = state.standaloneAlarms.find(function(x) { return x.id === btn.getAttribute("data-sa-toggle"); });
-        if (a) a.enabled = !a.enabled;
-        scheduledNativeKeys.clear();
-        saveState();
-        renderStandaloneAlarms();
-        syncNativeSchedules();
-      });
-    });
-
-    box.querySelectorAll("[data-sa-del]").forEach(function(btn) {
-      btn.addEventListener("click", function() {
-        state.standaloneAlarms = state.standaloneAlarms.filter(function(x) { return x.id !== btn.getAttribute("data-sa-del"); });
-        saveState();
-        renderStandaloneAlarms();
-      });
-    });
-  }
-
-  function openSettingsNoteModal() {
-    resetNoteForm();
-    renderDailyNotes();
-    openModal("settingsNoteModal");
-  }
-
-  function resetNoteForm() {
-    document.getElementById("editNoteId").value = "";
-    document.getElementById("dailyNoteInput").value = "";
-    document.getElementById("noteFormLabel").textContent = "Ajker Note Likho";
-    document.getElementById("btnSaveDailyNote").textContent = "Save Note";
-    document.getElementById("btnCancelNoteEdit").style.display = "none";
-  }
-
-  function saveDailyNote() {
-    const text = document.getElementById("dailyNoteInput").value.trim();
-    if (!text) {
-      alert("Note-e kichu likho!");
-      return;
-    }
-
-    const editId = document.getElementById("editNoteId").value;
-    const nowStamp = formatDateTimeNow(new Date());
-
-    if (editId) {
-      const target = state.dailyNotes.find(function(n) { return n.id === editId; });
-      if (target) {
-        target.text = text;
-        target.editedAt = nowStamp;
-      }
-    } else {
-      state.dailyNotes.unshift({
-        id: "note_" + Date.now(),
-        text: text,
-        createdAt: nowStamp,
-        editedAt: null
-      });
-    }
-
-    saveState();
-    resetNoteForm();
-    renderDailyNotes();
-  }
-
-  function renderDailyNotes() {
-    const container = document.getElementById("dailyNotesList");
-    if (!container) return;
-
-    if (!state.dailyNotes.length) {
-      container.innerHTML = '<p style="font-size:0.82rem; color:var(--muted); text-align:center;">Kono note nei. Uporer box-e likhe save koro.</p>';
-      return;
-    }
-
-    container.innerHTML = state.dailyNotes.map(function(n) {
-      return '<div class="note-card">' +
-        '<div class="note-text">' + escapeHtml(n.text) + '</div>' +
-        '<div class="note-meta">' +
-          '<span>🕒 Created: ' + escapeHtml(n.createdAt) + '</span>' +
-          (n.editedAt ? ('<span>✏️ Edited: ' + escapeHtml(n.editedAt) + '</span>') : "") +
-        '</div>' +
-        '<div class="note-actions">' +
-          '<button type="button" class="water-chip" style="color:var(--accent); border-color:var(--accent-glow); background:var(--accent-glow);" data-note-edit="' + escapeHtml(n.id) + '">Edit</button>' +
-          '<button type="button" class="water-chip" style="color:var(--danger); border-color:rgba(239,68,68,0.35); background:rgba(239,68,68,0.12);" data-note-del="' + escapeHtml(n.id) + '">Delete</button>' +
-        '</div>' +
-      '</div>';
-    }).join("");
-
-    container.querySelectorAll("[data-note-edit]").forEach(function(btn) {
-      btn.addEventListener("click", function() {
-        const note = state.dailyNotes.find(function(x) { return x.id === btn.getAttribute("data-note-edit"); });
-        if (!note) return;
-        document.getElementById("editNoteId").value = note.id;
-        document.getElementById("dailyNoteInput").value = note.text;
-        document.getElementById("noteFormLabel").textContent = "Note Edit Korcho (Created time same thakbe, Edit time update hobe)";
-        document.getElementById("btnSaveDailyNote").textContent = "Update Note";
-        document.getElementById("btnCancelNoteEdit").style.display = "block";
-      });
-    });
-
-    container.querySelectorAll("[data-note-del]").forEach(function(btn) {
-      btn.addEventListener("click", function() {
-        if (!confirm("Ei note-ta delete korbe?")) return;
-        state.dailyNotes = state.dailyNotes.filter(function(x) { return x.id !== btn.getAttribute("data-note-del"); });
-        saveState();
-        renderDailyNotes();
-      });
-    });
   }
 
   function masterTick() {
@@ -1514,6 +1332,14 @@
       clockEl.textContent = FULL_DAYS[now.getDay()] + " • " + now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     }
 
+    // ---- APK mode: alarms / nags / snoozes are handled by native AlarmManager, not by this timer ----
+    if (hasNative("getRinging")) {
+      checkNativeRinging();
+      if (now.getSeconds() % 5 === 0) updateBannerVisibility();
+      return;
+    }
+
+    // ---- Browser mode (GitHub Pages): old in-page timer logic ----
     const curHHMM = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
     const curSec = now.getSeconds();
     const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -1544,14 +1370,6 @@
               format12Hour(task.time) + ' a "' + task.title + '" kajta miss/pending ache! Update dao.',
               false
             );
-            const nextRepeatMs = Date.now() + intervalMs;
-            scheduleNativeAlarmAt(
-              "nag_repeat_" + todayKey + "_" + task.id + "_" + Math.floor(nextRepeatMs / 1000),
-              nextRepeatMs,
-              "Missed Task Alert • Daily Routine",
-              format12Hour(task.time) + ' a "' + task.title + '" kajta ekhono pending! Update dao.',
-              false
-            );
           }
         }
       }
@@ -1566,12 +1384,10 @@
     });
   }
 
+  // Browser mode only
   function triggerAlarmRing(task) {
     activeRingingTask = task;
-    document.getElementById("ringingTitle").textContent = task.title;
-    document.getElementById("ringingSub").textContent = format12Hour(task.time) + " • Update dao kajta korecho ki na";
-    document.getElementById("alarmOverlay").classList.add("ringing");
-
+    showRingingOverlay(task);
     fireImmediateNativeAlert("Daily Routine Alarm", format12Hour(task.time) + " - " + task.title, true);
     playAlarmSound();
     try {
@@ -1580,19 +1396,31 @@
   }
 
   function snoozeAlarm() {
-    stopAlarmSound();
     document.getElementById("alarmOverlay").classList.remove("ringing");
+    if (hasNative("snoozeRinging")) {
+      overlaySuppressUntil = Date.now() + 2000;
+      try {
+        getNativeBridge().snoozeRinging(5);
+      } catch (e) {}
+      return;
+    }
+    stopAlarmSound();
     const task = activeRingingTask;
     if (task) {
-      const snoozeAt = Date.now() + 5 * 60 * 1000;
-      scheduleNativeAlarmAt("snooze_" + Date.now(), snoozeAt, "Snoozed Alarm • Daily Routine", task.title + " (5 min pore)", true);
       setTimeout(function() { triggerAlarmRing(task); }, 5 * 60 * 1000);
     }
   }
 
   function dismissAndOpenCheck() {
-    stopAlarmSound();
     document.getElementById("alarmOverlay").classList.remove("ringing");
+    if (hasNative("stopRinging")) {
+      overlaySuppressUntil = Date.now() + 2000;
+      try {
+        getNativeBridge().stopRinging();
+      } catch (e) {}
+    } else {
+      stopAlarmSound();
+    }
     if (activeRingingTask && activeRingingTask.id) {
       openCheckModal(activeRingingTask.id);
     }
@@ -1702,6 +1530,12 @@
     }, { once: true });
   }
 
+  function onNativeStateChanged() {
+    updateBannerVisibility();
+    continuePermFlow();
+    checkNativeRinging();
+  }
+
   function init() {
     loadState();
     setTheme(state.settings.theme || "amoled", false);
@@ -1713,6 +1547,21 @@
     renderDaysBar();
     renderAll();
     bindEvents();
+
+    // native (Android) calls this on every onResume; browser events cover the rest
+    window.onNativeStateChanged = onNativeStateChanged;
+    document.addEventListener("visibilitychange", function() {
+      if (!document.hidden) {
+        updateBannerVisibility();
+        checkNativeRinging();
+        syncNativeSchedules();
+      }
+    });
+    window.addEventListener("focus", function() {
+      updateBannerVisibility();
+      checkNativeRinging();
+    });
+
     syncNativeSchedules();
     masterTick();
     setInterval(masterTick, 1000);
